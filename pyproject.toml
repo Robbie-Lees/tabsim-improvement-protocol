@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tabsim-sbi"
 version = "0.1.0"
-description = "Non-Gaussian enhancements to tab-sim and score-compressed simulation-based inference for RFI-affected calibration."
+description = "Arbitrary RFI, faint sky, receiver compression and heavy tails for tab-sim, and simulation-based inference for calibration."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 zarr = ["xarray", "zarr<3.0.0"]
+pipeline = ["xarray", "zarr<3.0.0", "pyyaml", "matplotlib"]
 test = ["pytest"]
 
 [tool.setuptools.packages.find]

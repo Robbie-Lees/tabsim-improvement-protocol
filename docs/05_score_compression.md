@@ -15,8 +15,7 @@ Paper II's parameterisation in standardised coordinates (prior N(0, I)):
 * RFI: complex `A_ps(t)` per satellite and antenna, an SE-GP (length scale 24 s, Paper II) on
   inducing points, times the fixed fringe phasor `K_ps(t)` from the **TLE** trajectories (A1). The
   prior scale per satellite defaults to the rms nominal apparent amplitude;
-* sky: `"calibrator"` (known), `"freeform"` (known part + a free complex GP per baseline, B1) or
-  `"parametric"` (a few fluxes at known positions, B2);
+* sky: the known calibrator, fixed (Protocol A: a calibrator scan);
 * optional thinning of the fine grid (`n_int_model`).
 
 **The score** ([`compression/score.py`](../src/tabsim_sbi/compression/score.py)) uses the *real,
@@ -50,7 +49,7 @@ residual), but it still needs only one VJP at the fixed point, with the linearis
 
 ## Open
 
-* The quadratic (variance) term of the Gaussian score with signal-dependent `C` is omitted, following
-  the protocol's estimate that it carries ~1/(ΔνΔt) of the information for signal parameters. A
-  numerical check on the toy would settle it: compare the Fisher information with and without the term.
+* The noise covariance `C` is fixed (thermal), so the Gaussian score has no variance term. Under
+  E8 the Student-t score (`run_protocol(nu=...)`) down-weights outliers instead; which of the two
+  loses less information on real data is V2.
 * Adapter to tabascal's current forward pass (FFT-GP RFI, ConstGains), see [01](01_baseline_audit.md) §5.

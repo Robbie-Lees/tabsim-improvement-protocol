@@ -12,37 +12,64 @@ Two practical points the protocol does not mention:
 
 * **The RFI term is bilinear in `A`** (`A_p A*_q`), so `A = 0` is a saddle point with zero
   gradient. `CompressionModel.init_params` starts the RFI parameters at small random values.
-* **The χ² gate** (Paper II: χ² per real data point < 1.1) needs the right noise. Under E3 the noise
-  exceeds thermal by `√(P_p P_q)/SEFD`. At ~30 Jy of RFI a perfect fit already has χ² ≈ 1.2–1.4
-  against thermal σ, and at ~180 Jy χ² ≈ 2.2, so a thermal-σ gate rejects good fits. With
-  `signal_dependent_sigma=True`, `run_protocol` re-evaluates the gate with the E3 σ at φ\*. This
-  applies to tabascal too: a gate computed with the MS `SIGMA` column will reject fits on strong-RFI data
-  that are in fact fine (B0, [10](10_protocol_B.md)).
+* **The χ² gate** (Paper II: χ² per real data point < 1.1) is computed against thermal σ. Every
+  one of E1, E6 and E8 can fail it on its own: unmodelled RFI leaves structured residuals,
+  compression leaves a gain-like dip the model fits only partly, and Student-t noise has variance
+  `ν/(ν−2)` times thermal. When the gate fails, the fit is not trusted as a proposal centre (below).
 * `MapFitter` compiles once per model and takes the data as an argument. Building new jitted
   closures per call recompiled for every simulation, and on CPU one such compile took ~2 h.
 
 ## Proposal and prior correction (protocol §3.4 item 3)
 
-[`inference/proposal.py`](../src/tabsim_sbi/inference/proposal.py): θ is drawn from
-`N(θ*, s² C)`, with `C` the Laplace covariance from the hardener and `s = 2` by default. An NPE trained on
-proposal draws learns `q(θ|t) ∝ p(t|θ) p̃(θ)`. The posterior under the actual prior (standard
-normal in standardised coordinates) follows by importance weighting `p(θ)/p̃(θ)`, done here by
-sampling-importance-resampling per block, with the effective sample size reported. A low ESS means
-the proposal was too narrow. Verified on a conjugate Gaussian (`tests/test_inference.py`).
+[`inference/proposal.py`](../src/tabsim_sbi/inference/proposal.py). An NPE trained on draws from a
+proposal `p̃(θ)` learns `q(θ|t) ∝ p(t|θ) p̃(θ)`; the posterior under the actual prior `p = N(0, I)`
+(standardised coordinates) is `q p / p̃`.
 
-**When the fit fails the gate, the proposal must not be centred on it.** The protocol argues that a
-poor fiducial "costs optimality, not validity". That holds for the *compression*, but not for a
-proposal built around the fit. With an unmodelled satellite, the toy fit is biased by ~11 Laplace σ.
-A proposal `N(θ*, 4C)` then contains no simulations near the truth: in the first toy run the SIR
-ESS collapsed to 1–5 and the posterior missed the truth by ~40σ. `run_protocol(proposal="auto")`
-therefore uses the Laplace proposal only when the gate passes and falls back to the prior
-otherwise. `"laplace"` and `"prior"` force either choice. A defensive mixture of the two, or a
-sequential round from the first posterior, would recover efficiency, but neither is implemented.
+**The first round uses the prior** (`proposal="prior"`, the default). The protocol proposes
+`N(θ*, s²C)` around the fit, with `C` the Laplace covariance. That costs validity, not just
+optimality, whenever the fit is biased beyond its Laplace errors, because the proposal then
+excludes the truth. The χ² gate was meant to catch this, but it does not catch every bias: under
+receiver compression (E6) the fit passes the gate (χ² ≈ 0.97) while its Laplace error bars are
+too small by a factor ~1.8 in rms z, because compression looks to the model like a gain change.
+On that scan a Laplace-centred first round truncated the posterior in every antenna block.
+`proposal="laplace"` and `"auto"` (Laplace if the gate passes, else prior) remain available.
+
+**A second, sequential round recovers the efficiency** (`rounds=2`, the default). Half the
+simulations go to the first round; the assembled first-round posterior, inflated 2× in width, is
+the proposal for the second half. The networks are retrained on the second round alone and
+corrected for its Gaussian proposal, as in SNPE-A (Papamakarios & Murray 2016).
+
+**The correction is done in closed form.** For a Gaussian-mixture `q` and a Gaussian proposal
+`N(m, S)`, each component `N(μ_k, Σ_k)` times `N(0, I)/N(m, S)` is Gaussian, with precision
+`I + Λ_k` where `Λ_k = Σ_k⁻¹ − S⁻¹` is the likelihood precision the network learned, and the
+mixture weights pick up each component's normalising constant (`correct_mixture`; tested against
+the conjugate posterior). A component wider than the proposal in some direction has a negative
+`Λ_k` there: the network is extrapolating, and the component has no valid correction. Such
+components are dropped while others remain, and counted (`BlockPosterior.n_clipped`; 0 is
+healthy); only if every component of a block is affected are the negative directions clipped to the
+prior. Keeping a clipped component is not an option: its normalising constant no longer matches its
+shape, and on one showcase antenna a component with weight 0.00 before the correction took all
+of it after, leaving that antenna's posterior as wide as the prior.
+
+Two approaches were tried first and dropped:
+
+* *Sampling-importance-resampling* of `q`-samples with weights `p/p̃`. Exact in the limit, but the
+  weight grows like `exp(θᵀ(S⁻¹ − I)θ / 2)` when the proposal is narrower than the prior, so a few
+  draws in the network's tails take all the weight. In the first full test batch the effective
+  sample size was 1 on most scans and several antenna posteriors collapsed to a point.
+* *Training on both rounds* with the defensive mixture of their proposals as `p̃`. A mixture
+  proposal has no closed-form correction, and with resampling it gave effective sample sizes as
+  low as 69 and over-wide posteriors.
 
 ## Block-wise NPE (protocol §3.5)
 
 [`inference/mdn.py`](../src/tabsim_sbi/inference/mdn.py): a Gaussian mixture density network in pure
-JAX, trained by maximum likelihood with early stopping. Per-block problems are 2–6 dimensional, the
+JAX, trained by maximum likelihood with early stopping. **Each block is whitened by its proposal
+before training** (`train_whitened_mdn`): `θ' = L⁻¹(θ − m)` with `S = LLᵀ`, and the same map on the
+summaries, which are quasi-maximum-likelihood estimates in θ units. Without it, the networks
+missed the strong within-block correlations of a Laplace or round-2 proposal (−0.7 between the
+two inducing points of one gain curve) and came out wider than the proposal in the correlated
+direction. Per-block problems are 2–6 dimensional, the
 regime where Alsing & Wandelt report convergence in 10²–10³ simulations, and MDNs are what pydelfi
 uses there. No torch dependency. Any estimator exposing `sample(key, s, n)` and `log_prob(θ, s)`
 (e.g. from `sbi` or `ltu-ili`) can replace it. Verified to recover a conjugate Gaussian posterior.
@@ -60,6 +87,10 @@ interpolation for the target scans (protocol Step A4), which is outside this rep
 
 ## The runner
 
-[`protocols.run_protocol(key, spec, d_obs, n_sims=..., nu=..., signal_dependent_sigma=...)`](../src/tabsim_sbi/protocols.py)
+[`protocols.run_protocol(key, spec, d_obs, n_sims=..., rounds=2, nu=...)`](../src/tabsim_sbi/protocols.py)
 does fit → frozen compressor and hardener → proposal → vmapped simulate+compress in batches →
-per-block NPE + SIR → assembly. `validate_blocks` runs V1 on held-out proposal simulations.
+per-block NPE + closed-form prior correction → assembly → second round. Simulation and Gaussian-score compression are one
+compiled function per specification, with the frozen compression passed as arguments, so later
+scans of the same observation reuse the compile. The result carries the conventional answer too:
+`result.map_theta` and `result.laplace_cov` are the MAP fit and its Laplace covariance.
+`validate_blocks` runs V1 on held-out proposal simulations.

@@ -1,4 +1,4 @@
-"""Score compression, matrix-free nuisance hardening and the fiducial fit (protocol Section 3)."""
+"""Score compression, matrix-free nuisance hardening and the MAP fiducial fit."""
 
 from tabsim_sbi.compression.fiducial import FitResult, MapFitter, chi2_with, map_fit
 from tabsim_sbi.compression.hardening import Hardener

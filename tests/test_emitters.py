@@ -1,4 +1,4 @@
-"""Step 3 (E1): trajectory errors, unmodelled satellites and ground emitters."""
+"""E1: trajectory errors, unmodelled and unknown satellites, ground emitters."""
 
 import jax
 import jax.numpy as jnp
@@ -45,12 +45,33 @@ def test_unmodelled_switches():
     np.testing.assert_allclose(e1.sample_unmodelled(jax.random.PRNGKey(0), 4, 1, 1.0, Pv), Pv)
 
 
+def test_random_satellites_follow_their_priors(geom):
+    n = 400
+    xyz, Pv = e1.sample_random_satellites(jax.random.PRNGKey(3), n, geom.times_fine, geom.ants_xyz, geom.pointing,
+                                          geom.n_freq, 1.0, (2.0, 10.0), (1000.0, 20000.0), (4.0, 5.0))
+    i = geom.n_time_fine // 2
+    centre = geom.ants_xyz[i].mean(0)
+    rel = xyz[:, i] - centre
+    off = jnp.rad2deg(jnp.arccos(rel @ geom.pointing / jnp.linalg.norm(rel, axis=-1)))
+    assert float(off.min()) >= 2.0 - 1e-6 and float(off.max()) <= 10.0 + 1e-6
+    radius = jnp.linalg.norm(xyz, axis=-1)  # circular: constant radius in the altitude range
+    np.testing.assert_allclose(radius, jnp.broadcast_to(radius[:, :1], radius.shape), rtol=1e-9)
+    alt = (radius[:, 0] - 6.371e6) / 1e3
+    assert float(alt.min()) >= 1000.0 - 1e-3 and float(alt.max()) <= 20000.0 + 1e-3
+    S_iso = Pv[:, 0] / (4 * jnp.pi * jnp.linalg.norm(rel, axis=-1) ** 2) * 1e26
+    assert float(jnp.log10(S_iso).min()) >= 4.0 - 1e-9 and float(jnp.log10(S_iso).max()) <= 5.0 + 1e-9
+    _, Pv_off = e1.sample_random_satellites(jax.random.PRNGKey(3), 8, geom.times_fine, geom.ants_xyz, geom.pointing,
+                                            geom.n_freq, 0.0)
+    assert float(Pv_off.sum()) == 0.0
+
+
 def test_simulator_with_e1_changes_rfi_only(geom, gp):
     z = jnp.zeros(gp.n_params)
     key = jax.random.PRNGKey(2)
     base = Simulator(geom, gp, SimConfig(noise="none"))
     e1on = Simulator(geom, gp, SimConfig(noise="none", tle_sigma_rtn=(40.0, 180.0, 50.0), tle_drift_rtn=(0.1, 1.0, 0.1),
-                                        unmodelled_prob=1.0, n_ground=2, ground_log10_Pv=(-10.0, -9.0)))
+                                        unmodelled_prob=1.0, n_random_sat=2, random_sat_prob=1.0,
+                                        n_ground=2, ground_log10_Pv=(-10.0, -9.0)))
     v0, a0 = base.simulate(key, z)
     v1, a1 = jax.jit(e1on.simulate)(key, z)
     assert np.all(np.isfinite(np.asarray(v1)))

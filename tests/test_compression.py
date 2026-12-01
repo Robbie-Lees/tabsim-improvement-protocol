@@ -131,11 +131,3 @@ def test_map_fit_reaches_the_chi2_gate(cal):
     h = Hardener(wm.m, fit.phi, model.index["gain"])
     zs = (fit.phi[model.index["gain"]] - z) / jnp.sqrt(jnp.diag(h.cov))
     assert float(jnp.max(jnp.abs(zs))) < 5.0, zs
-
-
-def test_signal_dependent_sigma_reduces_to_thermal_without_rfi(cal):
-    g, gp = cal
-    g0 = g.replace(sat_xyz=g.sat_xyz[:0], sat_Pv=g.sat_Pv[:0], ast_I=g.ast_I * 0)
-    model = CompressionModel(g0, gp)
-    s = model.signal_dependent_sigma(jnp.zeros(model.dim))
-    np.testing.assert_allclose(s, g.noise_std[0], rtol=1e-10)

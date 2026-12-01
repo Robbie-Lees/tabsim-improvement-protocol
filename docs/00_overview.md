@@ -1,82 +1,82 @@
-# Overview: from the protocol to the code
+# Overview: calibration with arbitrary RFI
 
-This repository implements *Protocols for enhancing tab-sim with non-Gaussian effects and
-compressing its output for simulation-based inference* (draft note v2, 20 Nov 2026), on top of
-[tab-sim](https://github.com/chrisfinlay/tab-sim) 0.1.0. tab-sim is imported and never modified.
+This repository adds four non-Gaussian effects to [tab-sim](https://github.com/chrisfinlay/tab-sim)
+0.1.0 and uses them for simulation-based inference (SBI) in the simplest observational case:
+**calibrating the antenna gains on a calibrator scan whose RFI is not fully known.** tab-sim is
+imported and never modified.
 
-## The design hypothesis
+| ID | Effect | What the calibration model assumes | What the simulator adds |
+|---|---|---|---|
+| E1 | arbitrary RFI | the listed satellites on their TLE orbits, nothing else | power and TLE errors of the listed satellites, catalogue satellites left out of the list, unknown satellites on random orbits, ground transmitters |
+| E4 | faint sky | the calibrator alone | a Poisson power-law population of faint sources near the pointing |
+| E6 | receiver compression | a linear receiver | per-antenna saturation driven by each antenna's total power |
+| E8 | heavy tails | Gaussian noise | Student-t noise with unknown degrees of freedom |
 
-SBI for one observation needs 10³–10⁴ simulations **of that observation**. Re-running tab-sim's
-full pipeline (dask graph, SGP4 propagation, zarr/MS writing) for each one would waste almost all of
-the time on work that does not change. What is fixed per observation — times, antenna positions,
-pointing, uvw, the TLE trajectories of the modelled satellites, the known sky — is extracted once
-into an `ObservationGeometry`. A simulation is then a pure JAX function of a PRNG key and the
-parameters. It can be jit-compiled, vmapped and run on a GPU, and it adds the protocol's enhancements as stochastic
-layers:
+These are the first additions to tab-sim we would like to make. The rest of the draft
+protocol (realistic RFI signals, signal-dependent noise, gain residuals, ionosphere, target fields)
+is out of scope here.
+
+## The design
+
+SBI for one scan needs 10³–10⁴ simulations **of that scan**. Re-running tab-sim's pipeline (dask
+graph, SGP4, zarr writing) for each would spend almost all the time on work that does not change.
+What is fixed per observation (times, antenna positions, pointing, uvw, the trajectories of the
+listed satellites, the known sky) is read once from an ordinary tab-sim run into an
+`ObservationGeometry`. A simulation is then a pure JAX function of a PRNG key and the gain
+parameters θ. It is jit-compiled, vmapped and run on a GPU:
 
 ```
-tab-sim run (once) ──► ObservationGeometry ──► Simulator.simulate(key, θ)    ×10³–10⁴, vmapped
-                         (geometry.py)            ├─ E1 trajectories, unmodelled emitters
-                                                  ├─ E2 power process, per-antenna complex beams
-                                                  ├─ RFI + sky coherency (forward.py)
-                                                  ├─ gains from θ (gains.py) × E5 residual
-                                                  ├─ E3 self-noise / E8 heavy tails
-                                                  └─ E6 compression
+tab-sim 0.1.0 run (once) ─► ObservationGeometry ─► Simulator.simulate(key, θ)    × 10³–10⁴, vmapped
+                             (geometry.py)            ├─ E1: listed, left-out, unknown and ground emitters
+                                                      ├─ RFI coherency (Airy beam, near-field fringes)
+                                                      ├─ sky coherency: calibrator + E4 faint sources
+                                                      ├─ gains from θ
+                                                      ├─ thermal noise × E8 Student-t factor
+                                                      └─ E6 compression from each antenna's total power
 ```
 
-With every enhancement off, the simulator reproduces tab-sim. It agrees with tab-sim's own JAX kernels to 1e-9
-relative, and it reproduces the stored `vis_rfi` of a real 32-antenna, 3-satellite tab-sim run to
-3e-9 ([02](02_forward_model.md)). That is validation V0 at the simulator level.
+With every effect off, the simulator reproduces tab-sim: its RFI visibilities agree with the
+stored ones of the pipeline's tab-sim 0.1.0 run to 1.2e-8 ([02](02_forward_model.md)).
 
-Internally the forward model works on full **coherency matrices** `R[t, f, p, q]` rather than on
-baseline lists. This makes the RFI a Gram matrix (one batched GEMM per integration), puts the per-antenna total power on the
-diagonal, and lets E3 draw self-noise with the right
-correlations at the cost of two `n_ant³` products per integration.
+## The inference: Protocol A
 
-The compression side follows the protocol: score of an approximate likelihood at a frozen MAP
-fiducial, nuisance hardening with the posterior information `H = JᵀJ + I`, block-wise NPE. Two
-implementation results simplify it:
+The conventional answer is TABASCAL's (Paper II): a MAP fit of a model with the gains, a
+complex RFI amplitude per listed satellite and antenna, and the known calibrator, with Laplace
+error bars. Protocol A keeps that fit and turns it into a summary of the data:
 
-* **The Gaussian score is linear in the data** once φ\* is frozen, so compressing a simulation is
-  one fixed `(n_θ × n_data)` matrix–vector product. It is not "about as expensive as the simulation" (protocol §3.5);
-  it is negligible.
-* **One set of CG solves hardens every block.** With `X = H⁻¹E_θ` (one CG solve per interesting
-  parameter, once per observation), the hardened summary of block *b* against *everything else* is
-  `t̄_b = ([H⁻¹]_bb)⁻¹ X_bᵀ t` (Schur complement identity). The same solves give the full Laplace
-  covariance, including the cross-block terms the protocol needs to assemble per-block posteriors
-  ([06](06_hardening.md)).
+1. **Fit** the model (Gauss–Newton with matrix-free CG) and freeze it at the MAP point φ\*.
+2. **Compress** the data to the score of the model at φ\*, and **harden** it against the RFI
+   nuisances, one block per antenna ([05](05_score_compression.md), [06](06_hardening.md)).
+3. **Simulate** thousands of scans with all four effects, compressing each the same way.
+4. **Learn** one small posterior network per antenna, correct for the proposal, and assemble the
+   joint gain posterior; repeat once from that posterior (two rounds) ([07](07_fiducial_proposal_npe.md)).
 
-## Map of the protocol to this repository
+The compression model is wrong under every one of E1, E4, E6 and E8. That costs the summaries
+optimality, not validity (Alsing & Wandelt 2018): the posterior is correct for the simulator's
+priors because the data and every simulation go through the same compression.
 
-| Protocol | What | Code | Doc | Status |
-|---|---|---|---|---|
-| §1 noise convention | √2 between Paper I and Paper II | `geometry.noise_std` | [01](01_baseline_audit.md) | **Resolved in code**: tab-sim and tabascal agree; only the papers' notation differs |
-| baseline | tab-sim model in the Gaussian limit | `geometry.py`, `forward.py`, `simulator.py` | [02](02_forward_model.md) | Verified against tab-sim 0.1.0 and a real tab-sim zarr |
-| E3 | signal-dependent self-noise | `enhancements/noise.py` | [03](03_E3_self_noise.md) | Exact sampler; verified against Kulkarni moments and brute-force voltages |
-| E1 | unmodelled emitters, TLE errors | `enhancements/emitters.py` | [04](04_E1_emitters.md) | Implemented and tested; priors to be set |
-| §3.2 | score compression (Gaussian, Student-t) | `compression/score.py`, `compression/model.py` | [05](05_score_compression.md) | Verified |
-| §3.3 | matrix-free hardening | `compression/hardening.py` | [06](06_hardening.md) | Verified (Schur = per-block AW19; nuisance insensitivity) |
-| §3.4–3.5 | fiducial, proposal, block NPE | `compression/fiducial.py`, `inference/`, `protocols.py` | [07](07_fiducial_proposal_npe.md) | Runs end to end; prior correction verified |
-| E2, E4, E5, E6, E8 (E7 deferred) | further effects | `enhancements/*.py` | [08](08_further_enhancements.md) | Implemented and tested; priors to be set |
-| §4 Protocol A | calibrator, A1 | `protocols.protocol_a` | [09](09_protocol_A.md) | Toy: calibrated SBI posterior where the Laplace errors fail (unmodelled satellite); held-out V1 roughly calibrated |
-| §5 B0, B1, B2 | target fields | `stress_test.py`, `protocols.protocol_b1/b2` | [10](10_protocol_B.md) | B0 ranks the effects (unmodelled emitters and fast RFI variation are the damaging ones); B1/B2 build and compress, untested at scale |
-| §6 V0–V4 | validation | `validation/` | [11](11_validation.md) | V0, V1, V3 tools in place; V3 needs real data |
-| §8 open points | | | [12](12_open_points.md) | Partly answered |
+## Map of the repository
 
-## Build order followed
+| Piece | Code | Doc |
+|---|---|---|
+| Audit of tab-sim 0.1.0 and the noise convention | | [01](01_baseline_audit.md) |
+| Geometry cache, Gaussian-limit forward model | `geometry.py`, `forward.py`, `gains.py`, `simulator.py` | [02](02_forward_model.md) |
+| E1 arbitrary RFI | `enhancements/emitters.py`, `geometry.circular_orbit` | [04](04_E1_arbitrary_rfi.md) |
+| Score compression | `compression/model.py`, `compression/score.py` | [05](05_score_compression.md) |
+| Matrix-free hardening | `compression/hardening.py` | [06](06_hardening.md) |
+| MAP fit, proposal, per-antenna NPE, second round | `compression/fiducial.py`, `inference/`, `protocols.py` | [07](07_fiducial_proposal_npe.md) |
+| E4, E6, E8 | `enhancements/sky.py`, `receiver.py`, `heavy_tail.py` | [08](08_E4_E6_E8.md) |
+| Protocol A | `protocols.protocol_a`, `run_protocol` | [09](09_protocol_A.md) |
+| The pipeline's results: MAP vs SBI, showcase MAP fits | `pipeline/` | [10](10_results.md) |
+| Validation | `validation/`, `protocols.validate_blocks` | [11](11_validation.md) |
+| Open points | | [12](12_open_points.md) |
 
-The protocol's build order is E3 + E1 → B0 → machinery (V0 on Protocol A) → A1 with E1–E5 → B1 →
-B2, E6–E8. The commits follow the same order. B0's harness is written after the machinery because
-it reuses the compression model's MAP fit as a stand-in for tabascal (see [10](10_protocol_B.md) for
-how to plug tabascal itself in).
-
-## Running
+## Running the pipeline
 
 ```bash
-pip install -e ".[zarr,test]"      # needs tabsim>=0.1.0 (and its JAX)
-pytest -m "not slow"               # ~1 min on CPU
-pytest                             # + end-to-end Protocol A (~1 min more)
-TABSIM_SBI_TEST_ZARR=/path/to/obs.zarr pytest tests/test_zarr_parity.py
-python examples/protocol_a_toy.py  # Protocol A on a synthetic calibrator scan
-python examples/b0_stress_test.py  # B0 table
+bash pipeline/run_tabsim.sh                 # 1. tab-sim 0.1.0: the calibrator scan + the unknown emitters (~1 min)
+python pipeline/check_tabsim_run.py         # 2. satellites in the scan; simulator vs tab-sim parity
+python pipeline/run_calibration_tests.py    # 3. MAP + Laplace vs SBI under each effect (~31 min on a laptop GPU)
+python pipeline/run_showcase.py             # 4. MAP fits and SBI on one scan, clean and with arbitrary RFI
+python pipeline/make_figures.py             # 5. docs/figures/
 ```

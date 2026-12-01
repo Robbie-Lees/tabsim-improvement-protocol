@@ -3,8 +3,7 @@
 ## What the protocol asks
 
 `t̄_θ = t_θ − H_θη H_ηη⁻¹ t_η` (Alsing & Wandelt 2019), with the posterior information
-`H = JᵀC⁻¹J + Σ_Π⁻¹` instead of the Fisher matrix, so that the global phase of each `A_ps` and the
-over-parameterised target-field nuisances stay invertible. `H` must never be formed: products by JVP, `H_ηη⁻¹` by
+`H = JᵀC⁻¹J + Σ_Π⁻¹` instead of the Fisher matrix, so that the global phase of each `A_ps` stays invertible. `H` must never be formed: products by JVP, `H_ηη⁻¹` by
 conjugate gradients, `W = H_ηη⁻¹ H_ηθ` once per observation. Then infer block by block (e.g. one
 antenna's gains), hardened against everything else including the other blocks, with cross-block
 correlations "approximated from H⁻¹".
@@ -39,8 +38,7 @@ unit vectors in batches (`lax.map(batch_size=...)`). It stores `X`, `cov`, the p
 With zero prior precision this is exactly Alsing & Wandelt: the expected summary has **zero**
 first-order sensitivity to the nuisances. With the protocol's prior term, the sensitivity becomes
 `∂θ̂/∂η = −[H⁻¹]_θη P_η` (tested). It is non-zero only along nuisance directions the prior, not the data,
-constrains: the global `A_ps` phases and, on target fields, the directions where nuisances
-outnumber data. Including the prior is therefore safe in the sense that matters: any residual
+constrains, such as the global `A_ps` phases. Including the prior is therefore safe in the sense that matters: any residual
 dependence is on directions the data cannot inform, and the NPE marginalises it with the rest of
 the latent variables.
 
@@ -58,5 +56,5 @@ Per observation: `n_θ` CG solves, each `n_iter` × (1 JVP + 1 VJP). For Protoco
 (~400 θ) with ~100 iterations, that is ~8×10⁴ JVP/VJP pairs. At Paper II's 10–100 ms per gradient, this is 15 min
 to 2 h, once per observation. Preconditioning (Jacobi from the diagonal of `JᵀJ`, or the prior) and
 block-CG over several right-hand sides are the obvious accelerations; neither is implemented yet.
-For Protocol B1 (10⁵–10⁶ nuisances), only `n_θ` (≈ 3 × 64 phases) matters for the number of
-solves; the nuisance count enters only through the cost of each JVP.
+On the pipeline's 16-antenna scan (62 gain parameters) a whole protocol run (fit, solves,
+2000 simulations, 16 networks, two rounds) takes 2–3 minutes on a laptop GPU (RTX 5070).

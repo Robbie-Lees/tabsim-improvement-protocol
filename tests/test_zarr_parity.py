@@ -20,7 +20,7 @@ def test_vis_rfi_reproduced_from_zarr_geometry():
     xr = pytest.importorskip("xarray")
     from tabsim_sbi import GainParameterisation, SimConfig, Simulator, from_tabsim_zarr
 
-    i0, i1 = 100, 104
+    i0, i1 = 10, 14
     g = from_tabsim_zarr(PATH, time_range=(i0, i1))
     gp = GainParameterisation(g.times, g.n_ant, n_g=1)
     _, aux = Simulator(g, gp, SimConfig(noise="none")).simulate(jax.random.PRNGKey(0), jnp.zeros(gp.n_params))

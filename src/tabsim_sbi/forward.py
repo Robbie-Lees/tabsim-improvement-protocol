@@ -8,12 +8,12 @@ integration rather than on the baseline list. Three reasons:
   is ``R_pq = mean_k sum_s B_kps conj(B_kqs)``, one batched matrix product per
   integration (GEMM friendly) instead of an outer product per baseline.
 * The autocorrelations ``R_pp`` (total power per antenna) come for free; the
-  signal-dependent noise (E3) and receiver compression (E6) need them.
-* E3 needs the full matrix to draw self-noise with the right correlations.
+  receiver compression (E6) needs them.
 
 The kernels reproduce tab-sim 0.1.0 (``tabsim.jax.interferometry.rfi_vis_beam``
-and ``astro_vis``) in the Gaussian limit; ``tests/test_forward.py`` checks this
-against tab-sim itself.
+and ``astro_vis``, with tab-sim's own float64 ``j1`` for the Airy beam) in the
+Gaussian limit; ``tests/test_forward.py`` checks this against tab-sim itself, and
+``tests/test_zarr_parity.py`` against a stored tab-sim run.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import warnings
 import jax
 import jax.numpy as jnp
 
-from tabsim_sbi._jax import C_LIGHT, herm
+from tabsim_sbi._jax import C_LIGHT, complex_normal, herm
 
 try:  # tab-sim >= 0.1.0 ships an accurate float64 j1 (Cephes) for the device beam
     from tabsim.jax.beam import j1 as _j1
@@ -46,8 +46,7 @@ def airy_voltage(theta, freqs, dish_d):
     """Airy voltage beam ``2 J1(x) / x``, ``x = pi f D sin(theta) / c``.
 
     ``theta`` in radians with shape (..., ); ``dish_d`` scalar or broadcastable
-    to ``theta`` (per-antenna dishes for E2). Returns (..., n_freq). Signed
-    sidelobes, as tab-sim.
+    to ``theta``. Returns (..., n_freq). Signed sidelobes, as tab-sim.
     """
     theta = jnp.asarray(theta, dtype=jnp.float64)[..., None]
     dish_d = jnp.asarray(dish_d, dtype=jnp.float64)
@@ -107,7 +106,7 @@ def rfi_coherency(field, n_int, n_blocks=1):
     field (n_src, n_tf, n_ant, n_freq), complex, ``A * exp(i phi)``.
     Returns (n_time, n_blocks, n_freq, n_ant, n_ant): the average over each of
     ``n_blocks`` equal sub-blocks of every integration. ``n_blocks=1`` gives the
-    integration average; more blocks keep within-integration variation for E3.
+    integration average used by the simulator and the compression model.
     """
     n_src, n_tf, n_ant, n_freq = field.shape
     n_time = n_tf // n_int
@@ -191,3 +190,8 @@ def from_baselines(vis, a1, a2, n_ant, diag=None):
 
 def is_hermitian(R, atol=1e-10):
     return jnp.allclose(R, herm(R), atol=atol)
+
+
+def thermal_noise(key, shape, std):
+    """tab-sim's noise: i.i.d. circular complex, ``std`` per real/imaginary component."""
+    return complex_normal(key, shape) * jnp.sqrt(2.0) * std

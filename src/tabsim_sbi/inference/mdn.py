@@ -13,6 +13,7 @@ on a held-out fraction guards against over-fitting small simulation budgets.
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -73,6 +74,13 @@ class MDN:
         xs = (x - self.x_mean) / self.x_std
         return _log_prob(self.params, t, xs, self.K, self.D) - jnp.sum(jnp.log(self.theta_std))
 
+    def mixture(self, x):
+        """The mixture at one summary x, in theta units: log-weights (K,), means (K, D), covariances (K, D, D)."""
+        xs = (jnp.asarray(x) - self.x_mean) / self.x_std
+        logw, mu, L = _split(_mlp(self.params, xs), self.K, self.D)
+        cov = jnp.einsum("kij,klj->kil", L, L) * jnp.outer(self.theta_std, self.theta_std)
+        return logw, self.theta_mean + self.theta_std * mu, cov
+
     def sample(self, key, x, n):
         xs = (jnp.asarray(x) - self.x_mean) / self.x_std
         logw, mu, L = _split(_mlp(self.params, xs), self.K, self.D)
@@ -81,6 +89,32 @@ class MDN:
         z = jax.random.normal(kz, (n, self.D))
         t = mu[comp] + jnp.einsum("nij,nj->ni", L[comp], z)
         return self.theta_mean + self.theta_std * t
+
+
+@functools.lru_cache(maxsize=None)
+def _chunk_fn(K, D, lr, batch_size, eval_every):
+    """``eval_every`` Adam steps and the validation loss, compiled once per configuration.
+
+    The data are arguments, not closures, so every block of every run with the same
+    shapes reuses one compile.
+    """
+
+    def loss(p, T, X, idx):
+        return -jnp.mean(_log_prob(p, T[idx], X[idx], K, D))
+
+    @jax.jit
+    def chunk(p, s, key, T, X, ti, vi):
+        def step(carry, k):
+            p, s = carry
+            idx = ti[jax.random.randint(k, (batch_size,), 0, ti.shape[0])]
+            g = jax.grad(loss)(p, T, X, idx)
+            p, s = adam_update(g, s, p, lr)
+            return (p, s), None
+
+        (p, s), _ = jax.lax.scan(step, (p, s), jax.random.split(key, eval_every))
+        return p, s, loss(p, T, X, vi)
+
+    return chunk
 
 
 def train_mdn(
@@ -112,25 +146,11 @@ def train_mdn(
     out = K + K * D + K * D * (D + 1) // 2
     params = _init_mlp(k_init, [x.shape[1], *hidden, out])
     state = adam_init(params)
-
-    def loss(p, idx):
-        return -jnp.mean(_log_prob(p, T[idx], X[idx], K, D))
-
-    @jax.jit
-    def chunk(p, s, key):
-        def step(carry, k):
-            p, s = carry
-            idx = ti[jax.random.randint(k, (min(batch_size, ti.size),), 0, ti.size)]
-            g = jax.grad(loss)(p, idx)
-            p, s = adam_update(g, s, p, lr)
-            return (p, s), None
-
-        (p, s), _ = jax.lax.scan(step, (p, s), jax.random.split(key, eval_every))
-        return p, s, loss(p, vi)
+    chunk = _chunk_fn(K, D, float(lr), int(min(batch_size, ti.size)), int(eval_every))
 
     best, best_val, bad = params, np.inf, 0
     for k in jax.random.split(k_train, max(1, n_steps // eval_every)):
-        params, state, v = chunk(params, state, k)
+        params, state, v = chunk(params, state, k, T, X, ti, vi)
         v = float(v)
         if v < best_val - 1e-4:
             best, best_val, bad = params, v, 0
@@ -139,3 +159,42 @@ def train_mdn(
             if bad >= 10:
                 break
     return MDN(best, K, D, tm, ts, xm, xsd, best_val)
+
+
+@dataclass
+class WhitenedNPE:
+    """An NPE trained in coordinates whitened by a Gaussian (the block's proposal).
+
+    ``theta' = L^-1 (theta - m)`` and the same map on the summaries (which are
+    quasi-maximum-likelihood estimates of theta, so in theta units). Under the
+    proposal ``N(m, L L^T)`` the whitened parameters are ``N(0, I)`` and the
+    posterior is close to isotropic, which a mixture network learns far more
+    easily than the strongly correlated original. Same interface as :class:`MDN`,
+    in the original coordinates.
+    """
+
+    npe: MDN
+    mean: jnp.ndarray
+    chol: jnp.ndarray
+
+    def white(self, x):
+        x = jnp.atleast_2d(x)
+        return jax.scipy.linalg.solve_triangular(self.chol, (x - self.mean).T, lower=True).T
+
+    def log_prob(self, theta, x):
+        t, xs = self.white(theta), self.white(x)
+        return self.npe.log_prob(t, xs) - jnp.sum(jnp.log(jnp.diag(self.chol)))
+
+    def sample(self, key, x, n):
+        return self.mean + self.npe.sample(key, self.white(x)[0], n) @ self.chol.T
+
+    def mixture(self, x):
+        logw, mu, cov = self.npe.mixture(self.white(x)[0])
+        return logw, self.mean + mu @ self.chol.T, jnp.einsum("ij,kjl,ml->kim", self.chol, cov, self.chol)
+
+
+def train_whitened_mdn(key, theta, x, mean, cov, **kwargs) -> WhitenedNPE:
+    """train_mdn on (theta, x) whitened by N(mean, cov)."""
+    L = jnp.linalg.cholesky(jnp.asarray(cov))
+    w = WhitenedNPE(None, jnp.asarray(mean), L)
+    return WhitenedNPE(train_mdn(key, w.white(theta), w.white(x), **kwargs), w.mean, L)

@@ -22,7 +22,7 @@ With SEFD = 420 Jy, Δν = 209 kHz, Δt = 2 s: per-component σ = 0.459 Jy, comp
 σ√2 = 0.650 Jy. That is Paper I's σ_n = 0.65 Jy as the *complex* standard deviation. **The code
 pipeline is self-consistent.** tab-sim's data and tabascal's likelihood use the same per-component
 σ. The √2 discrepancy exists only in how Paper II *writes* the likelihood. This repository uses
-per-component σ everywhere (`ObservationGeometry.noise_std`, `WhitenedModel`), and E3's complex
+per-component σ everywhere (`ObservationGeometry.noise_std`, `WhitenedModel`), and the thermal noise's complex
 variance is `2σ² = SEFD²/(Δν Δt)`, consistent with the radiometer equation for one polarisation
 product (`tests/test_forward.py::test_noise_std_is_tabsim_convention`).
 
@@ -32,14 +32,9 @@ product (`tests/test_forward.py::test_noise_std_is_tabsim_convention`).
 `vis_obs = G (vis_ast + vis_rfi) Gᴴ + noise`. **Noise is added after the gains, with a fixed σ.**
 In other words, tab-sim refers the SEFD to the correlator output, not to the sky. The protocol asks to "fix whether noise is
 added before or after the gains, consistently with the definition of the SEFD". This repository
-offers both (`SimConfig.noise_frame`):
-
-* `"data"` (default, matches tab-sim): self-noise from `G R_sky Gᴴ + SEFD·I`;
-* `"sky"`: self-noise from `R_sky + SEFD·I`, then scaled by `g_p g_q*`, so that thermal noise
-  scales with |g|².
-
-With gains near unity the two differ by O(gain amplitude error). The choice is "to be set" against how
-MeerKAT's SEFD is quoted.
+follows tab-sim (noise after the gains, fixed σ), so its Gaussian limit is tab-sim's model and the
+calibration model's likelihood is tabascal's. E8 rescales that same noise; E6 then scales signal and
+noise together, because compression happens in the receiver, after both.
 
 ## 3. What upstream already provides (and the protocol assumed missing)
 
@@ -47,11 +42,15 @@ MeerKAT's SEFD is quoted.
   [`generate_fourier_gains`](https://github.com/chrisfinlay/tab-sim/blob/e569fb77f94af2b44cda5bafae3991a62a39446b/tabsim/dask/interferometry.py#L723):
   1000 random Fourier features with Gaussian-distributed frequencies, i.e. an SE-kernel GP with
   correlation times `Gt_corr_amp/phase` (hours). Linear drifts survive only in the `generate_gains`
-  functions, which `addGains` no longer calls. Part of E5 is therefore already done; what SBI still needs is a gain component
-  the *compression model* cannot represent ([08](08_further_enhancements.md)).
+  functions, which `addGains` no longer calls. The pipeline sets tab-sim's gains to unity and applies
+  its own gains from θ, so that the true gains of every scan are known draws from the prior.
 * **Time-varying intrinsic power.**
   [`addTLESatelliteRFI`](https://github.com/chrisfinlay/tab-sim/blob/e569fb77f94af2b44cda5bafae3991a62a39446b/tabsim/dask/observation.py#L855)
-  accepts `Pv` of shape `(n_src, n_time_fine, n_freq)`. E2(i) can be fed to tab-sim directly, without changing it.
+  accepts `Pv` of shape `(n_src, n_time_fine, n_freq)`.
+* **Circular-orbit and ground emitters.** tab-sim's `satellite` source (orbital elements from a
+  `.ole` file, `tabsim.jax.coordinates.orbit`) and `stationary` source (a `.loc` file) simulate
+  unknown satellites and ground transmitters natively. The pipeline uses both for its showcase scan
+  (E1, [04](04_E1_arbitrary_rfi.md)).
 * **Fast RFI kernel.** `ri_kernels` (optional) with a pure-JAX fallback; float64 phases. This repository does
   not use `ri_kernels` because it needs gradients through the RFI model; its own kernel is a Gram
   matrix (see [02](02_forward_model.md)).
@@ -60,11 +59,12 @@ MeerKAT's SEFD is quoted.
 
 | Gap | Hook (no change to tab-sim) |
 |---|---|
-| Identical real Airy beam; [`airy_beam`](https://github.com/chrisfinlay/tab-sim/blob/e569fb77f94af2b44cda5bafae3991a62a39446b/tabsim/jax/beam.py) takes a scalar dish diameter | Own per-antenna complex beam on tab-sim's float64 `j1` (E2) |
 | True trajectory = TLE trajectory | Perturb the stored `rfi_tle_sat_xyz` in the RTN frame (E1) |
 | Every visible satellite (up to `max_n_sat`, [config.py](https://github.com/chrisfinlay/tab-sim/blob/e569fb77f94af2b44cda5bafae3991a62a39446b/tabsim/config.py#L730)) is modelled | Simulate with a large `max_n_sat`; `ObservationGeometry.split_satellites` moves the unmodelled ones to a pool (E1) |
+| Arbitrary satellites inside the simulator | Random circular orbits in pure JAX (`geometry.circular_orbit`), vmapped per simulation (E1) |
 | Ground emitters need ITRF→GCRS | Recover tab-sim's own rotation from `ants_itrf`/`ants_xyz` per time step by Kabsch (12 µm residual on a real run) |
-| i.i.d. noise | E3/E8 on the coherency matrix |
+| Unmodelled faint sky | Poisson power-law sources near the pointing (E4) |
+| Gaussian noise | Student-t scale mixture (E8) |
 | Linear receiver | E6 on total power |
 
 ## 5. tabascal today vs. the protocol's compression model

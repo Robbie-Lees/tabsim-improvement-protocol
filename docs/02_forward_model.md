@@ -18,7 +18,9 @@ trustworthy if, with every enhancement off, it **is** tab-sim. That is tested fi
     `Pv` is recovered from the stored apparent amplitude `rfi_tle_sat_A = sqrt(Pv/(4πd²)·1e26)·airy`.
     This is exact for constant power and needs no access to tab-sim's spectral-model files.
   * `synthetic_geometry(...)`: spherical rotating Earth, disc array, zenith pointing, circular orbits
-    passing given offsets from the phase centre. Used by the tests and examples.
+    passing given offsets from the phase centre. Used by the tests.
+  * `circular_orbit(...)`: a circular orbit through a given point of the sky at mid-scan, in pure
+    JAX; E1 draws unknown satellites with it inside each simulation ([04](04_E1_arbitrary_rfi.md)).
 * [`forward.py`](../src/tabsim_sbi/forward.py): differentiable kernels on coherency matrices.
   * RFI: field `B_ps(t_k) = A_ps(t_k) exp(-2πi f/c (d_ps + w_p))`, coherency
     `R_pq = (1/n_int) Σ_{k,s} B_kps B*_kqs`. This is an einsum XLA lowers to a batched matrix product.
@@ -33,8 +35,10 @@ trustworthy if, with every enhancement off, it **is** tab-sim. That is tested fi
 
 ## How it serves SBI
 
-A simulation is `jit(vmap(simulate))(keys, θ)`. On the 6-antenna toy, 3000 simulations plus
-compression take well under a minute on a laptop CPU. The same code runs on a GPU without changes. The
+A simulation is `jit(vmap(simulate))(keys, θ)`. On the pipeline's scan (16 antennas, 90 × 2 s,
+129 fine samples per integration, all four effects on) a whole protocol run, with 2,000 simulations
+and their compression, the MAP fit and 32 network trainings, takes 2–3 minutes on a laptop GPU; the
+same code runs on a CPU. The
 geometry for a real observation comes from one ordinary tab-sim run, so the SBI simulations inherit
 tab-sim's SGP4 trajectories, GCRS antenna positions and phase-tracking conventions exactly.
 
@@ -48,6 +52,7 @@ tab-sim's SGP4 trajectories, GCRS antenna positions and phase-tracking conventio
 | `times_fine` vs `int_sample_times`; `noise_std` vs `SEFD_to_noise_std` | exact |
 | **Real tab-sim run** (MeerKAT 32 antennas, 3 GPS satellites, 1025 fine samples / 2 s, integrations 100–103): recomputed `vis_rfi` vs the stored one | max error 3.2e-9 of max\|V\| (≈20 Jy); Pv recovered as 9.02e-6 W/Hz for all three satellites |
 | Kabsch rotation on the same run: `rot · ants_itrf` vs `ants_xyz` | 12 µm |
+| **The pipeline's tab-sim 0.1.0 run** (16 antennas, 4 GPS satellites, 15 faint sources + 10 Jy calibrator, 129 fine samples / 2 s, integrations 10–13) | `vis_rfi` to 1.2e-8 and `vis_ast` to 2.7e-15 of max\|V\|; noise std 0.462 Jy vs tab-sim's 0.459 Jy per component |
 
 The real-run check is `tests/test_zarr_parity.py`, enabled with `TABSIM_SBI_TEST_ZARR=/path/to/obs.zarr`.
 

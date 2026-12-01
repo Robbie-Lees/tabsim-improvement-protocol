@@ -1,16 +1,16 @@
-"""B0: stress test of the existing method on enhanced simulations (do first).
+"""MAP stress test: how much does each effect damage the conventional (TABASCAL-style) fit?
 
-Run an *unmodified* fit on simulations with one enhancement switched on at a
-time and measure the damage: convergence rate (chi^2 gate), gain errors,
-recovered-visibility errors and the coverage of the Laplace uncertainties. It
-needs one MAP fit per simulation and no new inference code, and it decides
-which effects deserve an inference protocol.
+Run an unmodified MAP fit on simulated calibrator scans with one effect (E1, E4, E6
+or E8) switched on at a time, and measure the damage: convergence (Paper II's chi^2
+gate), gain errors, recovered-visibility errors and the coverage of the Laplace
+uncertainties. It needs one MAP fit per simulation and no inference code, and it
+shows which effects call for simulation-based inference.
 
-The fitter is pluggable. The default fits this package's Paper II style
-compression model (a stand-in for tabascal). To stress-test tabascal itself,
-pass a ``fit_fn`` that writes the simulated visibilities to a measurement set
-(tab-sim's writer) and runs the tabascal CLI; it must return the fitted
-standardised gain parameters and their Laplace covariance.
+The fitter is pluggable. The default fits this package's TABASCAL-style compression
+model (gains + a smooth RFI signal per modelled satellite + the known calibrator).
+To stress-test TABASCAL itself, pass a ``fit_fn`` that writes the simulated
+visibilities to a measurement set (tab-sim's writer) and runs the TABASCAL CLI; it
+must return the fitted standardised gain parameters and their Laplace covariance.
 """
 
 from __future__ import annotations
@@ -31,8 +31,8 @@ from tabsim_sbi.simulator import SimConfig, Simulator
 def default_fit_fn(model: CompressionModel, fit_kwargs=None):
     """MAP fit + Laplace gain covariance, compiled once per model.
 
-    The Laplace covariance is formed densely (fine for toy sizes); at full
-    scale use :class:`~tabsim_sbi.compression.hardening.Hardener` or tabascal.
+    The Laplace covariance is formed densely (fine for test sizes); at full
+    scale use :class:`~tabsim_sbi.compression.hardening.Hardener`.
     """
     wm = WhitenedModel(model.mu, model.sigma_c)
     fitter = MapFitter(wm.m, **(fit_kwargs or {}))
@@ -63,7 +63,7 @@ def gain_errors(gp, z_true, z_fit):
     return float(amp), float(jnp.rad2deg(jnp.sqrt(jnp.mean(dph**2))))
 
 
-def run_b0(
+def run_map_stress(
     key,
     base: Simulator,
     configs: Dict[str, SimConfig],
@@ -98,10 +98,11 @@ def run_b0(
                 "phase_err_deg": ph_err,
                 "vis_rms_err": float(jnp.sqrt(jnp.mean(jnp.abs(f["vis_model"] - truth) ** 2))),
                 "laplace_cov68": float(np.mean(np.abs(zs) < 1.0)),
+                "rms_z": float(np.sqrt(np.mean(zs**2))),
             })
         out[name] = {
             "convergence_rate": float(np.mean([r["passed"] for r in rows])),
-            **{k: float(np.median([r[k] for r in rows])) for k in ("chi2", "amp_err", "phase_err_deg", "vis_rms_err")},
+            **{k: float(np.median([r[k] for r in rows])) for k in ("chi2", "amp_err", "phase_err_deg", "vis_rms_err", "rms_z")},
             "laplace_cov68": float(np.mean([r["laplace_cov68"] for r in rows])),
             "rows": rows,
         }

@@ -2,32 +2,33 @@
 
 | | What | Where | State |
 |---|---|---|---|
-| V0 | Gaussian limit reproduces existing results | simulator parity with tab-sim ([02](02_forward_model.md)); Protocol A with `SimConfig()` | Simulator side done. Comparison with **Paper I's HMC posteriors** needs those chains and is not done. For B, run HMC (e.g. NumPyro NUTS on `CompressionModel`) on ~8 antennas, a few minutes |
-| V1 | SBC and coverage on held-out simulations | [`validation/calibration.py`](../src/tabsim_sbi/validation/calibration.py), `protocols.validate_blocks` | Implemented; used in the Protocol A example ([09](09_protocol_A.md)) |
-| V2 | Compression loss: Gaussian vs Student-t score vs learned compressor | `run_protocol(nu=...)` gives the first two | Learned compressor not implemented. Compare posterior widths on a reduced array |
-| V3 | Realism vs real MeerKAT GNSS-band residuals | [`validation/realism.py`](../src/tabsim_sbi/validation/realism.py) | Statistics implemented and tested on simulations; needs real data |
-| V4 | Posterior predictive checks | simulator + V3 statistics with posterior draws | Straightforward once real data are in |
+| V0 | Gaussian limit reproduces tab-sim | simulator parity ([02](02_forward_model.md)); `tests/test_zarr_parity.py` on the pipeline's run | Done: `vis_rfi` to 1.2e-8, `vis_ast` to 2.7e-15 against tab-sim 0.1.0. A comparison with Paper I/II's HMC posteriors needs those chains and is not done |
+| V1 | SBC and coverage on held-out simulations | [`validation/calibration.py`](../src/tabsim_sbi/validation/calibration.py), `protocols.validate_blocks` | Run on the pipeline's "all four effects" scenario ([10](10_results.md)) |
+| V1′ | Coverage of the truth on independent "observed" scans | `pipeline/run_calibration_tests.py` | Done per effect: MAP + Laplace vs SBI ([10](10_results.md)) |
+| V2 | Compression loss: Gaussian vs Student-t score vs learned compressor | `run_protocol(nu=...)` gives the first two | Not run. Natural next step under E8 |
+| V3 | Realism vs real MeerKAT GNSS-band data | | Not done here: needs real data. It is what should set the E1, E6 and E8 priors |
+| V4 | Posterior predictive checks | simulator with posterior draws | Straightforward once real data are in |
 
 ## V1 in practice
 
-The per-block NPEs are amortised over the proposal region, so fresh proposal draws test them
+The per-antenna NPEs are amortised over their proposal, so fresh proposal draws test them
 directly: SBC rank histograms (χ² uniformity p-values per dimension) and expected-coverage curves
-(Hermans et al. 2022, HPD credibility level of the truth). The SIR prior correction is exact given
-a calibrated `q`, so V1 is run on `q`. After each enhancement is switched on (protocol build order
-step 3), re-run `validate_blocks`.
+(Hermans et al. 2022: the HPD credibility level at which the truth sits). The closed-form prior
+correction is exact for a calibrated network, so V1 is run on the networks of the final round,
+before the correction. After every
+change to the simulator's priors, re-run `validate_blocks`.
 
-## V3 statistics
+## V1′: coverage on independent scans
 
-All take `(n_time, n_bl)` arrays and baseline metadata, so they run identically on a simulation
-and on a measurement set read with dask-ms:
+V1 asks whether the networks are calibrated on average over their proposal. The question a user
+asks is narrower: on *this* scan, does the error bar cover the truth? `run_calibration_tests.py`
+draws independent scans from the simulator (true gains and every effect's latent variables from
+their priors), runs the conventional MAP fit and Protocol A on each, and scores both on the 62 gain
+parameters with
 
-* amplitude histograms per baseline-length bin;
-* closure phases and log closure amplitudes. Gain-invariant (tested to 1e-9), so they isolate
-  non-closing structure: RFI, E5's baseline errors;
-* temporal autocorrelation;
-* mean |correlation| of residuals between baselines sharing an antenna vs not. E3 predicts a clear
-  excess (tested);
-* `compare(sim, real)`: KS and Wasserstein-1 distances.
+* the fraction of truths inside the 1σ (and 2σ) error bars: 0.68 (0.95) if calibrated;
+* the rms of `z = (estimate − truth) / error bar`: 1 if calibrated, > 1 if overconfident.
 
-The output of V3 should fix the "to be set" priors (E1 powers and populations, E2 correlation times,
-E5 residual, E6 `P_sat`) and decide E6–E8.
+These scans come from the same simulator SBI is trained on, so they test the inference under a
+correct simulator. The showcase scan of [10](10_results.md), whose unknown emitters are simulated by
+tab-sim itself, is the test where the simulator is not exactly right.

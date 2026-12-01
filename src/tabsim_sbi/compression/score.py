@@ -44,7 +44,7 @@ class WhitenedModel:
     """Real, whitened model ``m(phi)`` and data ``y(d)``.
 
     ``sigma`` is the per-component std: a scalar or an array broadcastable to
-    ``mu``'s shape (e.g. the E3 signal-dependent sigma at the fiducial point).
+    ``mu``'s shape (e.g. a per-baseline sigma).
     """
 
     def __init__(self, mu_fn: Callable, sigma):

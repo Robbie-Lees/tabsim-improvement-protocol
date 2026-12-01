@@ -7,17 +7,16 @@ same ``J^T J + p I`` operator the hardening uses, which converges in far fewer
 iterations than first-order methods on this least-squares problem.
 
 :class:`MapFitter` compiles once per model and takes the data as an argument,
-so repeated fits (B0, or one fit per simulation) do not recompile. Building
-fresh jitted closures per call recompiled for every simulation and, on CPU,
-occasionally hit multi-hour XLA compiles.
+so repeated fits (the MAP stress test, or one fit per simulation) do not
+recompile. Building fresh jitted closures per call recompiled for every
+simulation and, on CPU, occasionally hit multi-hour XLA compiles.
 
 The chi^2 gate follows Paper II (chi^2 per real data point below 1.1). A poor
-fiducial costs optimality, not validity -- the same compression is applied to
-data and simulations -- so the gate decides whether to proceed *with reduced
-expectations*, not whether to trust the result (protocol Section 3.4). The
-gate is only meaningful with the right noise: under E3 the noise exceeds
-thermal by sqrt(P_p P_q) / SEFD, so a thermal-sigma chi^2 rejects good fits
-(``chi2_with`` re-evaluates it with another sigma).
+fiducial costs optimality, not validity, through the compression -- the same
+function is applied to data and simulations -- but it can cost validity through
+the proposal, so :func:`tabsim_sbi.protocols.run_protocol` uses the gate to
+choose the proposal, not to decide whether to proceed. ``chi2_with``
+re-evaluates the gate with another noise level.
 """
 
 from __future__ import annotations

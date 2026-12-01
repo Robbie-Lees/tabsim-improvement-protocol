@@ -198,6 +198,7 @@ def from_tabsim_zarr(
     modelled: Optional[Sequence[int]] = None,
     time_range: Optional[tuple] = None,
     Pv: Optional[np.ndarray] = None,
+    known_sources: Optional[Sequence[int]] = None,
 ) -> ObservationGeometry:
     """Read the fixed geometry of a tab-sim observation from its zarr output.
 
@@ -214,7 +215,13 @@ def from_tabsim_zarr(
         Intrinsic power per satellite ``(n_sat, n_freq)`` in W/Hz. If omitted it
         is recovered from the stored apparent amplitude ``rfi_tle_sat_A``,
         which tab-sim writes as ``sqrt(Pv / (4 pi d^2) 1e26) * airy(ang_sep)``.
-        Recovery is exact for constant power.
+        Recovery is exact for constant power. tab-sim 0.1.0 writes that array
+        only with ``output: {save_rfi_amplitudes: true}``.
+    known_sources:
+        Indices of tab-sim's point sources the inference model knows (e.g. ``[0]``,
+        the calibrator from a sky-model file). The rest (tab-sim's random faint
+        sources) stay in the data but not in the geometry: they are the
+        unmodelled sky of E4. Default: all known.
     """
     import xarray as xr
 
@@ -242,6 +249,11 @@ def from_tabsim_zarr(
         sat_xyz = np.zeros((0, ants_xyz.shape[0], 3))
     n_sat = sat_xyz.shape[0]
 
+    if Pv is None and n_sat and "rfi_tle_sat_A" not in ds:
+        raise ValueError(
+            "This store has no 'rfi_tle_sat_A'. tab-sim 0.1.0 leaves the RFI amplitudes out of the zarr by "
+            "default: rerun with `output: {save_rfi_amplitudes: true}`, or pass Pv explicitly."
+        )
     if Pv is None and n_sat:
         # Recover Pv from a thinned set of fine samples where the beam is not near a null.
         stride = max(1, n_int // 4)
@@ -261,6 +273,9 @@ def from_tabsim_zarr(
     if "ast_p_I" in ds and ds.attrs.get("n_ast_p_src", 0):
         ast_I = np.asarray(ds.ast_p_I.values).mean(axis=1)
         ast_lmn = np.asarray(ds.ast_p_lmn.values)
+        if known_sources is not None:
+            keep = np.asarray(known_sources, dtype=int)
+            ast_I, ast_lmn = ast_I[keep], ast_lmn[keep]
     else:
         ast_I = np.zeros((0, len(freqs)))
         ast_lmn = np.zeros((0, 3))
@@ -304,8 +319,14 @@ def _rz(angle):
     return jnp.stack([jnp.stack([c, -s, z], -1), jnp.stack([s, c, z], -1), jnp.stack([z, z, o], -1)], -2)
 
 
-def _circular_orbit(times, t_mid, x_centre, pointing, e_u, e_v, offset_deg, azimuth_deg, heading_deg, radius):
-    """Circular orbit passing ``offset_deg`` from the pointing at ``t_mid``."""
+def circular_orbit(times, t_mid, x_centre, pointing, e_u, e_v, offset_deg, azimuth_deg, heading_deg, radius):
+    """Circular orbit (n_t, 3) of ``radius`` passing ``offset_deg`` from the pointing at ``t_mid``.
+
+    Seen from the array centre ``x_centre`` at ``t_mid``, the satellite sits at
+    ``offset_deg`` from ``pointing`` at position angle ``azimuth_deg`` in the
+    (``e_u``, ``e_v``) plane, moving along ``heading_deg`` from north. Pure JAX:
+    E1 vmaps it over random orbits inside the simulator.
+    """
     th, ps, be = (jnp.deg2rad(x) for x in (offset_deg, azimuth_deg, heading_deg))
     u = jnp.cos(th) * pointing + jnp.sin(th) * (jnp.cos(ps) * e_u + jnp.sin(ps) * e_v)
     xu = jnp.dot(x_centre, u)
@@ -389,7 +410,7 @@ def synthetic_geometry(
             azimuths = np.random.default_rng(seed + seed_off).uniform(0, 360, size=len(offsets))
         headings = np.random.default_rng(seed + seed_off + 1).uniform(-60, 60, size=len(offsets))
         return jnp.stack([
-            _circular_orbit(times_fine, t_mid, x_centre, pointing, e_u, e_v, o, az, hd, orbit_radius)
+            circular_orbit(times_fine, t_mid, x_centre, pointing, e_u, e_v, o, az, hd, orbit_radius)
             for o, az, hd in zip(offsets, azimuths, headings)
         ])
 
