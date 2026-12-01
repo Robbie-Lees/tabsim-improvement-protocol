@@ -1,6 +1,6 @@
 """Step 4 of the pipeline: MAP fits and SBI on one scan, clean and with arbitrary RFI.
 
-    python pipeline/run_showcase.py [--n-sims 2000]
+    python pipeline/run_showcase.py [--n-sims 2000] [--cpu]
 
 Two versions of the same 3-minute, 16-antenna calibrator scan, with the same true gains:
 
@@ -30,8 +30,8 @@ import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 import xarray as xr  # noqa: E402
 
-from common import (REPO, RESULTS, N_INT_MODEL, RFI_LENGTH_SCALE, SCENARIOS, gain_param, load_geometry,  # noqa: E402
-                    zarr_path)
+from common import (REPO, RESULTS, N_INT_MODEL, RFI_LENGTH_SCALE, SCENARIOS, add_device_arg, gain_param,  # noqa: E402
+                    load_geometry, use_device, zarr_path)
 from tabsim_sbi import Simulator, SimConfig, forward as fw  # noqa: E402
 from tabsim_sbi.enhancements import heavy_tail as e8, receiver as e6  # noqa: E402
 from tabsim_sbi.protocols import protocol_a, run_protocol  # noqa: E402
@@ -43,7 +43,9 @@ p.add_argument("--batch", type=int, default=32)
 p.add_argument("--nu", type=float, default=5.0)
 p.add_argument("--seed", type=int, default=11)
 p.add_argument("--data-only", action="store_true", help="build and describe the two scans, then stop")
+add_device_arg(p)
 args = p.parse_args()
+use_device(args)
 
 main = xr.open_zarr(zarr_path())
 unk = xr.open_zarr(glob.glob(os.path.join(REPO, "runs", "sbi_showcase", "*", "*.zarr"))[0])

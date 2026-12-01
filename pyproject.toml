@@ -27,4 +27,5 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]  # tests run from a fresh clone without installing the package
 markers = ["slow: end-to-end runs (deselect with -m 'not slow')"]

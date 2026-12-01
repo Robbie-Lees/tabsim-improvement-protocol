@@ -58,12 +58,13 @@ with open(os.path.join(work, "unknown.ole"), "w") as f:
 with open(os.path.join(work, "unknown.rfimodel"), "w") as f:
     f.write("sat_id,sat_name,sig_type,power,freq,band_width\n1,unknown,gauss,3e-7,1227000000.0,20000000.0\n")
 
-# Ground transmitter 40 km north-east of the array centre.
-lat0, lon0 = -30.71333, 21.44306
+# Ground transmitter 40 km north-east of the telescope, on a 50 m mast; the site comes from the run.
+lat0, lon0 = float(ds.attrs["tel_latitude"]), float(ds.attrs["tel_longitude"])
+height = float(ds.attrs["tel_elevation"]) + 50.0
 d_lat, d_lon = 40e3 / 6.371e6 * np.cos(np.pi / 4), 40e3 / (6.371e6 * np.cos(np.deg2rad(lat0))) * np.sin(np.pi / 4)
 with open(os.path.join(work, "ground.loc"), "w") as f:
     f.write("loc_id,loc_name,latitude,longitude,elevation\n")
-    f.write(f"1,tower,{lat0 + np.rad2deg(d_lat):.5f},{lon0 + np.rad2deg(d_lon):.5f},1100.0\n")
+    f.write(f"1,tower,{lat0 + np.rad2deg(d_lat):.5f},{lon0 + np.rad2deg(d_lon):.5f},{height:.1f}\n")
 with open(os.path.join(work, "ground.rfimodel"), "w") as f:
     f.write("loc_id,loc_name,sig_type,power,freq,band_width\n1,tower,gauss,1.5e-9,1227000000.0,20000000.0\n")
 

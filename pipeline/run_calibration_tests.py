@@ -1,6 +1,6 @@
 """Step 3 of the pipeline: how well do the protocols work? MAP + Laplace versus SBI, per effect.
 
-    python pipeline/run_calibration_tests.py [--scenarios baseline E1 E4 E6 E8 all] [--n-obs 3] [--n-sims 2000]
+    python pipeline/run_calibration_tests.py [--scenarios baseline E1 E4 E6 E8 all] [--n-obs 4] [--n-sims 2000] [--cpu]
 
 For every scenario (no effect, each of E1, E4, E6, E8 alone, all four together) it
 draws ``n-obs`` independent "observed" calibrator scans on the tab-sim 0.1.0
@@ -28,20 +28,23 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import jax  # noqa: E402
 import numpy as np  # noqa: E402
 
-from common import RESULTS, RFI_LENGTH_SCALE, N_INT_MODEL, SCENARIOS, gain_param, load_geometry  # noqa: E402
+from common import (RESULTS, RFI_LENGTH_SCALE, N_INT_MODEL, SCENARIOS, add_device_arg, gain_param, load_geometry,  # noqa: E402
+                    use_device)
 from tabsim_sbi import Simulator  # noqa: E402
 from tabsim_sbi.protocols import protocol_a, run_protocol, validate_blocks  # noqa: E402
 from tabsim_sbi.stress_test import gain_errors  # noqa: E402
 
 p = argparse.ArgumentParser()
 p.add_argument("--scenarios", nargs="+", default=list(SCENARIOS))
-p.add_argument("--n-obs", type=int, default=3)
+p.add_argument("--n-obs", type=int, default=4)
 p.add_argument("--n-sims", type=int, default=2000)
 p.add_argument("--batch", type=int, default=32)
 p.add_argument("--rounds", type=int, default=2, help="1: one round; 2: add a sequential round from the round-1 posterior")
-p.add_argument("--validate", default="all", help="scenario to run held-out V1 on ('' for none)")
+p.add_argument("--validate", default="all", help="scenario to run held-out V1 on, or 'none'")
 p.add_argument("--tag", default="calibration_tests")
+add_device_arg(p)
 args = p.parse_args()
+use_device(args)
 
 os.makedirs(RESULTS, exist_ok=True)
 geom = load_geometry()

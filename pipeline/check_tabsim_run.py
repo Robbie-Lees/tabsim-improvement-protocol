@@ -1,6 +1,6 @@
 """Step 2 of the pipeline: check the tab-sim 0.1.0 run and the geometry read from it.
 
-    python pipeline/check_tabsim_run.py
+    python pipeline/check_tabsim_run.py [--cpu]
 
 * lists the satellites, their angular separations and peak RFI amplitudes;
 * rebuilds tab-sim's stored RFI and sky visibilities from the cached geometry with this
@@ -8,6 +8,7 @@
   relative error -- the V0 parity check on a tab-sim 0.1.0 run.
 """
 
+import argparse
 import os
 import sys
 
@@ -18,9 +19,13 @@ import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 import xarray as xr  # noqa: E402
 
-from common import load_geometry, satellite_order, zarr_path, N_MODELLED  # noqa: E402
+from common import N_MODELLED, add_device_arg, load_geometry, satellite_order, use_device, zarr_path  # noqa: E402
 from tabsim_sbi import SimConfig, Simulator  # noqa: E402
 from tabsim_sbi.gains import GainParameterisation  # noqa: E402
+
+p = argparse.ArgumentParser()
+add_device_arg(p)
+use_device(p.parse_args())
 
 path = zarr_path()
 ds = xr.open_zarr(path)

@@ -4,16 +4,35 @@ from __future__ import annotations
 
 import glob
 import os
+import sys
 
 import numpy as np
-
-import tabsim_sbi  # noqa: F401  (x64)
-from tabsim_sbi import GainParameterisation, SimConfig, from_tabsim_zarr
-from tabsim_sbi.enhancements.sky import FaintSkyConfig
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RESULTS = os.path.join(REPO, "results")
 FIGURES = os.path.join(REPO, "docs", "figures")
+
+try:  # installed (pip install -e .) or not: the scripts run from a fresh clone either way
+    import tabsim_sbi  # noqa: F401  (x64)
+except ImportError:
+    sys.path.insert(0, os.path.join(REPO, "src"))
+
+from tabsim_sbi import GainParameterisation, SimConfig, from_tabsim_zarr  # noqa: E402
+from tabsim_sbi.enhancements.sky import FaintSkyConfig  # noqa: E402
+
+
+def add_device_arg(parser):
+    """``--cpu``: run JAX on the CPU even when a GPU is available (the default uses the GPU if JAX sees one)."""
+    parser.add_argument("--cpu", action="store_true", help="run on the CPU even if JAX can see a GPU")
+
+
+def use_device(args):
+    """Apply ``--cpu``; call right after parsing, before any JAX computation."""
+    import jax
+
+    os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")  # share an 8 GB GPU without grabbing 75% of it
+    if args.cpu:
+        jax.config.update("jax_platforms", "cpu")
 
 N_MODELLED = 2        # the brightest satellites are in the model; the rest are left out (E1)
 N_INT_MODEL = 3       # fine samples per 2 s in the compression model (fringes <= 0.32 Hz here)
@@ -23,7 +42,7 @@ RFI_LENGTH_SCALE = 24.0  # s, Paper II
 def zarr_path():
     hits = sorted(glob.glob(os.path.join(REPO, "runs", "sbi_cal", "*", "*.zarr")))
     if not hits:
-        raise FileNotFoundError("No tab-sim run under runs/sbi_cal: run pipeline/run_tabsim.sh first.")
+        raise FileNotFoundError("No tab-sim run under runs/sbi_cal: run python pipeline/run_tabsim.py first.")
     return hits[0]
 
 

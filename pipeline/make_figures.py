@@ -154,7 +154,7 @@ if os.path.exists(ct_path):
                                 (ax[1], "rmsz", "rms of (estimate - truth) / error bar", 1.0)):
         a.bar(xs - w / 2 - 0.01, [S[k][f"map_{key}"] for k in scen], w, color=MAP, label="MAP + Laplace")
         a.bar(xs + w / 2 + 0.01, [S[k][f"sbi_{key}"] for k in scen], w, color=SBI, label="SBI (Protocol A)")
-        a.axhline(ref, color=TRUTH, lw=1.0, ls="--", label="calibrated (0.68 inside 1$\sigma$; rms 1)")
+        a.axhline(ref, color=TRUTH, lw=1.0, ls="--", label="calibrated (0.68 inside 1$\\sigma$; rms 1)")
         a.set_ylabel(ylabel)
         a.set_xticks(xs, scen)
     ax[1].set_yscale("log")

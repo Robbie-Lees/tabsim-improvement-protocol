@@ -1,10 +1,12 @@
-"""Optional: rebuild the geometry of a real tab-sim run and reproduce its stored vis_rfi.
+"""Rebuild the geometry of a real tab-sim run and reproduce its stored vis_rfi.
 
-Set TABSIM_SBI_TEST_ZARR to a tab-sim ``.zarr`` output with TLE satellites.
-On a 32-antenna, 3-satellite MeerKAT run (1025 fine samples per 2 s) this
-agrees to ~3e-9 relative.
+Uses the pipeline's run (runs/sbi_cal, made by ``python pipeline/run_tabsim.py``) when it
+exists, or any tab-sim ``.zarr`` output with TLE satellites named by the environment
+variable TABSIM_SBI_TEST_ZARR; skipped when there is neither. On the pipeline's run this
+agrees to ~1e-8 relative.
 """
 
+import glob
 import os
 
 import jax
@@ -12,8 +14,10 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-PATH = os.environ.get("TABSIM_SBI_TEST_ZARR")
-pytestmark = pytest.mark.skipif(not PATH, reason="TABSIM_SBI_TEST_ZARR not set")
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_RUNS = sorted(glob.glob(os.path.join(_REPO, "runs", "sbi_cal", "*", "*.zarr")))
+PATH = os.environ.get("TABSIM_SBI_TEST_ZARR") or (_RUNS[0] if _RUNS else None)
+pytestmark = pytest.mark.skipif(not PATH, reason="no tab-sim run: run pipeline/run_tabsim.py or set TABSIM_SBI_TEST_ZARR")
 
 
 def test_vis_rfi_reproduced_from_zarr_geometry():

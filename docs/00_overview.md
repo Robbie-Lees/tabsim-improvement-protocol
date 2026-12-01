@@ -73,8 +73,8 @@ priors because the data and every simulation go through the same compression.
 
 ## Running the pipeline
 
-```bash
-bash pipeline/run_tabsim.sh                 # 1. tab-sim 0.1.0: the calibrator scan + the unknown emitters (~1 min)
+```
+python pipeline/run_tabsim.py               # 1. tab-sim 0.1.0: the calibrator scan + the unknown emitters (~2 min)
 python pipeline/check_tabsim_run.py         # 2. satellites in the scan; simulator vs tab-sim parity
 python pipeline/run_calibration_tests.py    # 3. MAP + Laplace vs SBI under each effect (~31 min on a laptop GPU)
 python pipeline/run_showcase.py             # 4. MAP fits and SBI on one scan, clean and with arbitrary RFI

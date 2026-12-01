@@ -97,9 +97,9 @@ described in [docs/10](docs/10_results.md).
 
 ## 3. How to run
 
-```bash
-pip install -e ".[pipeline,test]"           # tab-sim 0.1.0 + JAX (GPU recommended)
-bash pipeline/run_tabsim.sh                 # tab-sim runs (offline orbits; see README)
+```
+pip install -r requirements.txt             # tab-sim 0.1.0 + JAX (GPU recommended)
+python pipeline/run_tabsim.py               # tab-sim runs (offline orbits; see README)
 python pipeline/check_tabsim_run.py         # parity of the simulator with tab-sim
 python pipeline/run_calibration_tests.py    # MAP vs SBI per effect (~31 min on a laptop GPU)
 python pipeline/run_showcase.py             # the showcase scan

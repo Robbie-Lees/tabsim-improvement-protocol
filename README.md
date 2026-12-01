@@ -54,30 +54,41 @@ SBI on the same data is 4× more accurate with 27× wider (still somewhat overco
 
 ## Run the pipeline
 
-Needs tab-sim 0.1.0 and its JAX (a GPU helps for step 3). Steps 1–2 run where tab-sim's `sim-vis`
-is installed.
+Every step is a Python script run from the repository folder, so the commands are the same in
+PowerShell, cmd, bash, zsh or WSL. Nothing needs installing beyond the requirements: the scripts
+find the package in `src/` themselves.
 
-```bash
-pip install -e ".[pipeline,test]"
-bash pipeline/run_tabsim.sh                 # 1. tab-sim: the calibrator scan + the unknown emitters (~1 min)
+```
+pip install -r requirements.txt
+python pipeline/run_tabsim.py               # 1. tab-sim: the calibrator scan + the unknown emitters (~2 min)
 python pipeline/check_tabsim_run.py         # 2. satellites in the scan; simulator vs tab-sim parity
 python pipeline/run_calibration_tests.py    # 3. MAP + Laplace vs SBI under each effect (~31 min on a laptop GPU)
 python pipeline/run_showcase.py             # 4. MAP fits and SBI on one scan, clean and with arbitrary RFI (~6 min)
 python pipeline/make_figures.py             # 5. docs/figures/
 ```
 
-The tab-sim run is offline (`offline: true`, orbits from `extra_orbit_dir`), so no orbit service is
-contacted. It needs the GPS orbit table for 2020-10-12 in tab-sim 0.0.9's cache format
-(`2020-10-12-navstar.json`). tab-sim 0.0.9 left these caches in its package directory, which is
-where the script looks by default; on a fresh 0.1.0 install, set `ORBIT_CACHE=/path/to/2020-10-12-navstar.json`.
+* **GPU or CPU.** Steps 2–4 use a GPU when JAX can see one (NVIDIA on Linux or WSL, with JAX's CUDA
+  build: see `requirements.txt`), otherwise the CPU; `--cpu` forces the CPU. Step 3 is the long
+  one: expect hours rather than minutes on a CPU, or run fewer scans (`--n-obs 1`).
+* **Offline orbits.** The tab-sim run contacts no orbit service (`offline: true`, orbits from a local
+  file). It needs the GPS orbit table for 2020-10-12 in tab-sim 0.0.9's cache format
+  (`2020-10-12-navstar.json`). tab-sim 0.0.9 left these caches in its package folder, where the
+  script looks by default; with a fresh 0.1.0 install, pass the file:
+  `python pipeline/run_tabsim.py --orbit-cache <path to 2020-10-12-navstar.json>`.
+* **Where things go.** tab-sim works in your system's temporary folder (`--stage-dir` to change it;
+  on WSL keep it off `/mnt/...`) and the finished runs land in `runs/`; results go to `results/`
+  and figures to `docs/figures/`, all inside the repository.
 
 ## Tests
 
-```bash
-pytest -m "not slow"                   # unit tests, ~2 min on CPU
-pytest                                 # + Protocol A end to end
-TABSIM_SBI_TEST_ZARR=runs/sbi_cal/<run>/<run>.zarr pytest tests/test_zarr_parity.py
 ```
+pytest -m "not slow"                   # unit tests, ~2 min on CPU
+pytest                                 # + Protocol A end to end, ~3 min
+```
+
+The parity test against tab-sim (`tests/test_zarr_parity.py`) uses the pipeline's run in `runs/`
+when there is one, and is skipped otherwise. To check another tab-sim output instead, set the
+environment variable `TABSIM_SBI_TEST_ZARR` to its `.zarr` path.
 
 ## Minimal use
 

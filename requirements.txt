@@ -1,0 +1,16 @@
+# Everything needed to run the package, the pipeline and the tests:
+#     pip install -r requirements.txt
+# Tested with Python 3.13 and the versions noted on the right.
+#
+# JAX runs on the CPU everywhere. For an NVIDIA GPU (Linux or WSL only), also install
+# JAX's CUDA build, e.g.  pip install "jax[cuda13]"  (tested: jax-cuda13-plugin 0.9.0).
+
+tabsim==0.1.0          # tab-sim; imported, never modified
+jax>=0.4.31            # tested 0.9.0
+numpy>=1.26            # tested 2.4.1
+scipy>=1.11            # tested 1.17.0
+xarray>=2024.1         # tested 2025.12.0; reads tab-sim's zarr output
+zarr>=2.18,<3          # tested 2.18.7; tab-sim 0.1.0 writes zarr v2
+pyyaml>=6.0            # tested 6.0.3; tab-sim configurations
+matplotlib>=3.8        # tested 3.10.8; figures
+pytest>=7.0            # tested 9.2.0

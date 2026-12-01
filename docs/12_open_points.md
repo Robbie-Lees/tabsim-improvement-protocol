@@ -15,6 +15,10 @@
    power-law flux distribution and a Poisson count, so the faint sky can be a latent variable.
 4. **E6 and E8** are a few lines each after `calculate_vis`: compression needs each antenna's
    total power (tab-sim has the autocorrelations), Student-t noise needs one more random draw.
+5. **Latitude bug.** `tabsim.jax.coordinates.itrf_to_geo` gives −36.2° for MeerKAT, whose latitude
+   is −30.7°: it takes `arcsin(z / √(x² + y²))` where the geocentric latitude is
+   `arctan2(z, √(x² + y²))`. The pipeline reads the site from the run's `tel_latitude` and
+   `tel_longitude` attributes instead.
 
 ## For the inference
 
